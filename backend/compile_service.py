@@ -9,8 +9,17 @@ from typing import Dict, List, Optional, Any, Tuple
 # Shared draft PDF path – points into data/drafts/ (never the project root)
 from backend.latex_compiler import DRAFT_PREVIEW_PDF
 
-# In-memory semaphore to limit concurrent compilation jobs
-COMPILE_SEMAPHORE = asyncio.Semaphore(3)
+# In-memory semaphore to limit concurrent compilation jobs (lazily initialized)
+_COMPILE_SEMAPHORE: Optional[asyncio.Semaphore] = None
+
+def get_compile_semaphore() -> asyncio.Semaphore:
+    global _COMPILE_SEMAPHORE
+    if _COMPILE_SEMAPHORE is None:
+        _COMPILE_SEMAPHORE = asyncio.Semaphore(3)
+    return _COMPILE_SEMAPHORE
+
+# Backward-compatibility alias
+COMPILE_SEMAPHORE = property(lambda: get_compile_semaphore())
 
 # Log entry parsing patterns
 # Examples:
@@ -145,25 +154,27 @@ def parse_latex_log(log_text: str) -> Tuple[List[Dict[str, Any]], List[Dict[str,
     return errors, warnings
 
 def check_latex_available() -> Dict[str, Any]:
-    """Checks whether latexmk, pdflatex, or tectonic are installed."""
+    """Checks whether latexmk, pdflatex, tectonic, or xelatex are installed."""
     latexmk_path = shutil.which("latexmk")
     pdflatex_path = shutil.which("pdflatex")
     tectonic_path = shutil.which("tectonic")
+    xelatex_path = shutil.which("xelatex")
     
-    available = bool(latexmk_path or pdflatex_path or tectonic_path)
-    engine = "latexmk" if latexmk_path else ("pdflatex" if pdflatex_path else ("tectonic" if tectonic_path else "mupdf-fallback"))
+    available = bool(latexmk_path or pdflatex_path or tectonic_path or xelatex_path)
+    engine = "latexmk" if latexmk_path else ("pdflatex" if pdflatex_path else ("tectonic" if tectonic_path else ("xelatex" if xelatex_path else "mupdf-fallback")))
     return {
         "available": available,
         "engine": engine,
         "latexmk": bool(latexmk_path),
         "pdflatex": bool(pdflatex_path),
-        "tectonic": bool(tectonic_path)
+        "tectonic": bool(tectonic_path),
+        "xelatex": bool(xelatex_path)
     }
 
 async def compile_latex_project(tex_source: str, bib_source: str = "", paper_size: str = "letter") -> Dict[str, Any]:
     """
     Compiles LaTeX and BibTeX in an isolated per-request temporary directory.
-    If system LaTeX (latexmk/pdflatex) is available, compiles with full security checks and process group timeouts.
+    If system LaTeX (latexmk/pdflatex/tectonic/xelatex) is available, compiles with full security checks and process group timeouts.
     If system LaTeX is not available, falls back to PyMuPDF academic renderer and returns high-fidelity PDF bytes.
     """
     start_time = time.time()
@@ -197,11 +208,15 @@ async def compile_latex_project(tex_source: str, bib_source: str = "", paper_siz
     elif paper_size == "letter" and "a4paper" in tex_source:
         tex_source = tex_source.replace(",a4paper", "").replace("a4paper,", "").replace("a4paper", "")
 
+    # Preprocess: unwrap hard line breaks inside paragraphs before converting to PDF
+    from backend.latex_compiler import unwrap_latex_paragraphs
+    tex_source = unwrap_latex_paragraphs(tex_source)
+
     latex_status = check_latex_available()
 
-    # If latexmk is installed
-    if latex_status["latexmk"] or latex_status["pdflatex"]:
-        async with COMPILE_SEMAPHORE:
+    # If a real LaTeX compiler is installed
+    if latex_status["latexmk"] or latex_status["pdflatex"] or latex_status["tectonic"] or latex_status["xelatex"]:
+        async with get_compile_semaphore():
             temp_dir = tempfile.mkdtemp(prefix="latex_build_")
             try:
                 tex_path = os.path.join(temp_dir, "main.tex")
@@ -212,11 +227,15 @@ async def compile_latex_project(tex_source: str, bib_source: str = "", paper_siz
                 with open(bib_path, "w", encoding="utf-8") as f:
                     f.write(bib_source or "% No bib references\n")
 
-                # Build command: latexmk -pdf -interaction=nonstopmode -file-line-error -no-shell-escape main.tex
+                # Build command: latexmk, pdflatex, tectonic, or xelatex
                 if latex_status["latexmk"]:
                     cmd = ["latexmk", "-pdf", "-interaction=nonstopmode", "-file-line-error", "-no-shell-escape", "main.tex"]
-                else:
+                elif latex_status["pdflatex"]:
                     cmd = ["pdflatex", "-interaction=nonstopmode", "-file-line-error", "-no-shell-escape", "main.tex"]
+                elif latex_status["tectonic"]:
+                    cmd = ["tectonic", "main.tex"]
+                else:
+                    cmd = ["xelatex", "-interaction=nonstopmode", "-file-line-error", "-no-shell-escape", "main.tex"]
 
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,

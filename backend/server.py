@@ -1,6 +1,8 @@
 import os
 import shutil
 import uuid
+import re
+import docx
 from dotenv import load_dotenv
 load_dotenv()
 from typing import List, Optional, Dict, Any

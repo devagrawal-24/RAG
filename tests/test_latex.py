@@ -11,8 +11,30 @@ or directly:
 """
 import os
 import sys
+import unittest
 
-import pytest
+try:
+    import pytest
+except ImportError:
+    class _MockPytest:
+        @staticmethod
+        def importorskip(modname, reason=None):
+            import importlib
+            try:
+                return importlib.import_module(modname)
+            except ImportError:
+                return None
+        @staticmethod
+        def fixture(*args, **kwargs):
+            def decorator(func):
+                return func
+            return decorator
+    pytest = _MockPytest()
+
+try:
+    import fitz
+except ImportError:
+    fitz = None
 
 # ---------------------------------------------------------------------------
 # Ensure project root is on sys.path
@@ -24,7 +46,10 @@ if ROOT not in sys.path:
 # ---------------------------------------------------------------------------
 # Skip if PyMuPDF is unavailable (latex_compiler uses fitz internally)
 # ---------------------------------------------------------------------------
-pytest.importorskip("fitz", reason="PyMuPDF (fitz) is required by latex_compiler.")
+if hasattr(pytest, "importorskip"):
+    pytest.importorskip("fitz", reason="PyMuPDF (fitz) is required by latex_compiler.")
+elif fitz is None:
+    raise unittest.SkipTest("PyMuPDF (fitz) is required by latex_compiler.")
 
 from backend.latex_compiler import compile_latex_to_html  # noqa: E402
 
@@ -102,32 +127,47 @@ def compiled():
     return compile_latex_to_html(LATEX_SAMPLE)
 
 
-class TestLatexCompilerOutput:
+class TestLatexCompilerOutput(unittest.TestCase):
     """Verify compile_latex_to_html returns expected keys and non-empty content."""
 
-    def test_returns_dict(self, compiled):
+    @classmethod
+    def setUpClass(cls):
+        cls._compiled = compile_latex_to_html(LATEX_SAMPLE)
+
+    def _get_compiled(self, compiled=None):
+        return compiled if compiled is not None else getattr(self, "_compiled", None)
+
+    def test_returns_dict(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert isinstance(compiled, dict), "Result should be a dict."
 
-    def test_has_html_key(self, compiled):
+    def test_has_html_key(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert "html" in compiled, "Result must contain 'html'."
 
-    def test_html_is_non_empty(self, compiled):
+    def test_html_is_non_empty(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert compiled["html"] and len(compiled["html"]) > 10, \
             "HTML output should not be empty."
 
-    def test_has_meta_key(self, compiled):
+    def test_has_meta_key(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert "meta" in compiled, "Result must contain 'meta'."
 
-    def test_meta_is_dict(self, compiled):
+    def test_meta_is_dict(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert isinstance(compiled["meta"], dict), "'meta' should be a dict."
 
-    def test_has_warnings_key(self, compiled):
+    def test_has_warnings_key(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert "warnings" in compiled, "Result must contain 'warnings'."
 
-    def test_warnings_is_list(self, compiled):
+    def test_warnings_is_list(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         assert isinstance(compiled["warnings"], list), "'warnings' should be a list."
 
-    def test_title_extracted_in_meta(self, compiled):
+    def test_title_extracted_in_meta(self, compiled=None):
+        compiled = self._get_compiled(compiled)
         meta = compiled["meta"]
         title = meta.get("title", "")
         # The compiler should extract something from \title{}

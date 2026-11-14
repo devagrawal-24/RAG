@@ -11,8 +11,17 @@ or directly:
 """
 import os
 import sys
+import unittest
 
-import pytest
+try:
+    import pytest
+except ImportError:
+    pytest = None
+
+try:
+    import fitz
+except ImportError:
+    fitz = None
 
 # ---------------------------------------------------------------------------
 # Ensure project root is on sys.path so backend imports work
@@ -25,7 +34,10 @@ if ROOT not in sys.path:
 # ---------------------------------------------------------------------------
 # Skip the whole module if PyMuPDF is not installed
 # ---------------------------------------------------------------------------
-fitz = pytest.importorskip("fitz", reason="PyMuPDF (fitz) is not installed.")
+if pytest is not None:
+    fitz = pytest.importorskip("fitz", reason="PyMuPDF (fitz) is not installed.")
+elif fitz is None:
+    raise unittest.SkipTest("PyMuPDF (fitz) is not installed.")
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +120,7 @@ def _build_ieee_page():
 # Tests
 # ---------------------------------------------------------------------------
 
-class TestFitzIeeeLayout:
+class TestFitzIeeeLayout(unittest.TestCase):
     """Verify that PyMuPDF can render a minimal two-column IEEE-style page."""
 
     def test_document_has_one_page(self):

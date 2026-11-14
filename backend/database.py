@@ -53,6 +53,7 @@ def init_db():
             word_count INTEGER DEFAULT 0,
             title TEXT,
             authors TEXT,
+            publication_year INTEGER,
             abstract TEXT,
             sections_json TEXT DEFAULT '[]',
             sha256 TEXT,
@@ -142,6 +143,11 @@ def init_db():
             conn.execute("ALTER TABLE project_drafts ADD COLUMN schema_version INTEGER DEFAULT 1")
         if "legacy_markdown" not in cols:
             conn.execute("ALTER TABLE project_drafts ADD COLUMN legacy_markdown TEXT DEFAULT ''")
+
+        # Backward compatibility migration for papers (publication_year)
+        paper_cols = [c[1] for c in conn.execute("PRAGMA table_info(papers)").fetchall()]
+        if "publication_year" not in paper_cols:
+            conn.execute("ALTER TABLE papers ADD COLUMN publication_year INTEGER")
 
         # Backward compatibility migration for draft_reviews (SAM benchmark)
         dr_cols = [c[1] for c in conn.execute("PRAGMA table_info(draft_reviews)").fetchall()]
